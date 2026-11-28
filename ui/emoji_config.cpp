@@ -852,15 +852,11 @@ const QPixmap &SinglePixmap(EmojiPtr emoji, int fontHeight) {
 }
 
 void Draw(QPainter &p, EmojiPtr emoji, int size, int x, int y) {
-<<<<<<< HEAD
 	if (SystemEmoji) {
 		p.drawPixmap(QPoint(x, y), SystemPixmap(emoji, size));
 		return;
 	}
-#ifdef Q_OS_MAC
-=======
 #ifdef Q_OS_MACOS
->>>>>>> b635328ff739f38c495601b5fc5e03688210143d
 	const auto s = (style::Scale() == kScaleForTouchBar)
 		? SizeLarge
 		: TouchbarSize;

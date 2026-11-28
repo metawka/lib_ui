@@ -65,14 +65,10 @@ SlideWrap<RpWidget> *SlideWrap<RpWidget>::toggle(
 				_toggled ? 0. : 1.,
 				_toggled ? 1. : 0.,
 				_duration,
-<<<<<<< HEAD
 				anim::Expressive() ? anim::exdEmphasized : anim::linear);
 			if (_finishedCallback) {
 				_animation.setFinishedCallback(_finishedCallback);
 			}
-=======
-				anim::linear);
->>>>>>> b635328ff739f38c495601b5fc5e03688210143d
 		}
 	}
 	if (animate) {
