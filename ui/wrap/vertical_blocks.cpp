@@ -11,6 +11,7 @@
 #include "ui/wrap/slide_wrap.h"
 #include "ui/wrap/vertical_layout.h"
 #include "ui/ui_utility.h"
+#include "ui/style/style_core.h"
 #include "styles/style_widgets.h"
 
 #include <QtCore/QPointer>
@@ -96,6 +97,9 @@ int Divider::bottomSkip() const {
 }
 
 int Divider::resizeGetHeight(int newWidth) {
+	if (!_label && style::Md3Grouped()) {
+		return st::exdBlocksGroupGap;
+	}
 	const auto top = topSkip();
 	if (!_label) {
 		return top + st::boxDividerHeight + bottomSkip();
@@ -113,6 +117,9 @@ int Divider::resizeGetHeight(int newWidth) {
 }
 
 void Divider::paintEvent(QPaintEvent *e) {
+	if (!_label && style::Md3Grouped()) {
+		return;
+	}
 	auto p = QPainter(this);
 
 	const auto top = topSkip();

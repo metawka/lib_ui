@@ -1732,3 +1732,4 @@ sideBarActivePillBg: sideBarBgActive;
 searchFieldRowRadius: 0px;
 
 exdSettingsHoverDuration: 140;
+exdBlocksGroupGap: 12px;
