@@ -68,6 +68,7 @@ public:
 	void accessibilityDoAction(const QString &name) override;
 
 	virtual void trigger();
+	[[nodiscard]] virtual Fn<void()> exdHandler() const;
 
 	virtual void finishAnimating();
 

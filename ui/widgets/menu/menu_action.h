@@ -38,6 +38,7 @@ public:
 
 	void setText(const QString &text) override;
 	void setHasSubmenu(bool value) override;
+	[[nodiscard]] Fn<void()> exdHandler() const override;
 
 	void handleKeyPress(not_null<QKeyEvent*> e) override;
 

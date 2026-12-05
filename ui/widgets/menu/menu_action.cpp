@@ -7,6 +7,8 @@
 #include "ui/widgets/menu/menu_action.h"
 
 #include "base/invoke_queued.h"
+
+#include <crl/crl_on_main.h>
 #include "ui/effects/ripple_animation.h"
 #include "ui/painter.h"
 #include "styles/style_widgets.h"
@@ -75,6 +77,17 @@ Action::Action(
 	setPointerCursor(isEnabled());
 
 	enableMouseSelecting();
+}
+
+Fn<void()> Action::exdHandler() const {
+	const auto queued = _queuedCallback;
+	const auto base = ItemBase::exdHandler();
+	return [=] {
+		if (queued) {
+			crl::on_main([=] { (*queued)(); });
+		}
+		base();
+	};
 }
 
 void Action::invokeHandler() {

@@ -258,6 +258,15 @@ void ItemBase::setActionTriggered(Fn<void()> callback) {
 		: nullptr;
 }
 
+Fn<void()> ItemBase::exdHandler() const {
+	const auto callback = _triggered;
+	return [=] {
+		if (callback) {
+			(*callback)();
+		}
+	};
+}
+
 void ItemBase::invokeHandler() {
 	if (const auto callback = _triggered) {
 		(*callback)();
