@@ -1205,6 +1205,79 @@ QPainterPath PaintGroupedRow(
 	return path;
 }
 
+void MarkMd3StackHost(not_null<QWidget*> host) {
+	host->setProperty("md3StackHost", true);
+}
+
+void MarkMd3StackBar(not_null<QWidget*> bar) {
+	bar->setProperty("md3StackBar", true);
+}
+
+QPainterPath Md3StackPlaque(
+		not_null<QWidget*> self,
+		QRectF plaque,
+		float64 radius) {
+	MarkMd3StackBar(self);
+	auto host = self->parentWidget();
+	while (host && !host->property("md3StackHost").toBool()) {
+		host = host->parentWidget();
+	}
+	auto prev = false;
+	auto next = false;
+	const auto visible = [&](not_null<QWidget*> widget) {
+		auto result = QRect(widget->mapTo(host, QPoint()), widget->size());
+		if (const auto parent = widget->parentWidget(); parent != host) {
+			result = result.intersected(
+				QRect(parent->mapTo(host, QPoint()), parent->size()));
+		}
+		return result;
+	};
+	if (host) {
+		const auto mine = visible(self);
+		const auto tolerance = std::max(style::ConvertScale(2), 2);
+		for (const auto other : host->findChildren<QWidget*>()) {
+			if (other == self.get()
+				|| !other->property("md3StackBar").toBool()
+				|| !other->isVisibleTo(host)) {
+				continue;
+			}
+			const auto r = visible(other);
+			if (r.isEmpty()
+				|| r.x() + r.width() <= mine.x()
+				|| r.x() >= mine.x() + mine.width()) {
+				continue;
+			}
+			if (std::abs(r.y() + r.height() - mine.y()) <= tolerance) {
+				prev = true;
+			}
+			if (std::abs(mine.y() + mine.height() - r.y()) <= tolerance) {
+				next = true;
+			}
+		}
+	}
+	auto rect = plaque;
+	const auto gap = std::max(style::ConvertScale(1.), 1.);
+	if (prev) {
+		rect.setTop(gap);
+	}
+	if (next) {
+		rect.setBottom(self->height() - gap);
+	}
+	const auto small = std::min(radius, style::ConvertScale(4.));
+	return GroupedPath(
+		rect,
+		prev ? small : std::min(radius, rect.height() / 2.),
+		next ? small : std::min(radius, rect.height() / 2.));
+}
+
+void Md3StackRefresh(not_null<QWidget*> host) {
+	for (const auto child : host->findChildren<QWidget*>()) {
+		if (child->property("md3StackBar").toBool()) {
+			child->update();
+		}
+	}
+}
+
 void FillGroupedWidth(not_null<QWidget*> row) {
 	if (const auto checkbox = dynamic_cast<Checkbox*>(row.get())) {
 		checkbox->setProperty("md3GroupedFill", true);

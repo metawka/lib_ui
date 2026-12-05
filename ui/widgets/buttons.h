@@ -313,6 +313,14 @@ QPainterPath PaintGroupedRow(
 	float64 over);
 
 void SetupGroupedRowBackground(not_null<RpWidget*> row);
+
+void MarkMd3StackHost(not_null<QWidget*> host);
+void MarkMd3StackBar(not_null<QWidget*> bar);
+[[nodiscard]] QPainterPath Md3StackPlaque(
+	not_null<QWidget*> self,
+	QRectF plaque,
+	float64 radius);
+void Md3StackRefresh(not_null<QWidget*> host);
 void SetupGroupedRowBackground(
 	not_null<RpWidget*> row,
 	style::margins extend);
