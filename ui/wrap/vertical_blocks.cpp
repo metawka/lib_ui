@@ -117,7 +117,8 @@ int Divider::resizeGetHeight(int newWidth) {
 }
 
 void Divider::paintEvent(QPaintEvent *e) {
-	if (!_label && style::Md3Grouped()) {
+	if (style::Md3Grouped()) {
+		// Grouped cards separate blocks already: notes stay plain text.
 		return;
 	}
 	auto p = QPainter(this);

@@ -2756,6 +2756,58 @@ void InputField::setDocumentMargin(float64 margin) {
 	_settingDocumentMargin = false;
 }
 
+void InputField::setExdCentered(bool centered) {
+	if (_exdCentered == centered) {
+		return;
+	}
+	_exdCentered = centered;
+	if (centered) {
+		base::qt_signal_producer(
+			_inner->document(),
+			&QTextDocument::contentsChanged
+		) | rpl::on_next([=] {
+			exdRefreshShift();
+		}, lifetime());
+	}
+	exdRefreshShift();
+}
+
+int InputField::exdBaseline() const {
+	const auto metrics = QFontMetricsF(_st.style.font->f);
+	const auto glyphs = (metrics.capHeight() + metrics.xHeight()) / 2.;
+	return int(base::SafeRound((_minHeight + glyphs) / 2.));
+}
+
+QMargins InputField::exdFontMargins() const {
+	return _customFontMargins + QMargins(0, _exdShift, 0, -_exdShift);
+}
+
+void InputField::exdRefreshShift() {
+	auto shift = 0;
+	if (_exdCentered) {
+		const auto document = _inner->document();
+		const auto layout = document->firstBlock().layout();
+		const auto leading = (layout && layout->lineCount() > 0)
+			? layout->lineAt(0).leading()
+			: QFontMetricsF(_st.style.font->f).leading();
+		const auto top = _st.textMargins.top()
+			+ _additionalMargins.top()
+			+ _customFontMargins.top()
+			+ document->documentMargin();
+		const auto baseline = top
+			+ (BlockLineHeight(_st) * 4 / 5.)
+			- std::max(leading, 0.);
+		shift = exdBaseline() - int(base::SafeRound(baseline));
+	}
+	if (_exdShift == shift) {
+		return;
+	}
+	_exdShift = shift;
+	_inner->setGeometry(rect().marginsRemoved(
+		_st.textMargins + _additionalMargins + exdFontMargins()));
+	update();
+}
+
 void InputField::setAdditionalMargin(int margin) {
 	setAdditionalMargins({ margin, margin, margin, margin });
 }
@@ -4261,7 +4313,7 @@ QMargins InputField::fullTextMargins() const {
 	return _st.textMargins
 		+ QMargins(skip, skip, skip, 0)
 		+ _additionalMargins
-		+ _customFontMargins;
+		+ exdFontMargins();
 }
 
 QMargins InputField::placeholderPaintMargins() const {
@@ -4271,6 +4323,9 @@ QMargins InputField::placeholderPaintMargins() const {
 }
 
 float64 InputField::nonScaledPlaceholderBaseline() const {
+	if (_exdCentered) {
+		return exdBaseline();
+	}
 	return placeholderPaintMargins().top()
 		+ QTextEditLineAscent(_st.placeholderFont, BlockLineHeight(_st));
 }
@@ -6298,8 +6353,9 @@ void InputField::insertFromMimeDataInner(const QMimeData *source) {
 
 void InputField::resizeEvent(QResizeEvent *e) {
 	refreshPlaceholder(_placeholderFull.current());
+	exdRefreshShift();
 	_inner->setGeometry(rect().marginsRemoved(
-		_st.textMargins + _additionalMargins + _customFontMargins));
+		_st.textMargins + _additionalMargins + exdFontMargins()));
 	if (_spoilerOverlay) {
 		_spoilerOverlay->setGeometry(_inner->rect());
 	}

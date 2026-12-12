@@ -293,6 +293,7 @@ public:
 	void updatePalette();
 
 	void setDocumentMargin(float64 margin);
+	void setExdCentered(bool centered);
 	void setAdditionalMargin(int margin);
 	void setAdditionalMargins(QMargins margins);
 
@@ -500,6 +501,9 @@ private:
 
 	bool heightAutoupdated();
 	void checkContentHeight();
+	void exdRefreshShift();
+	[[nodiscard]] int exdBaseline() const;
+	[[nodiscard]] QMargins exdFontMargins() const;
 	void setErrorShown(bool error);
 
 	void focusInEventInner(QFocusEvent *e);
@@ -673,6 +677,8 @@ private:
 	QMargins _additionalMargins;
 	QMargins _customFontMargins;
 	int _placeholderCustomFontSkip = 0;
+	int _exdShift = 0;
+	bool _exdCentered = false;
 	int _requestedDocumentTopMargin = 0;
 
 	bool _forcePlaceholderHidden = false;

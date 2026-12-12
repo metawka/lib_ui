@@ -91,8 +91,39 @@ protected:
 	return false;
 }
 
+[[nodiscard]] int GroupedEdgePoke(QWidget *w, bool top, int depth) {
+	if (IsGroupedItem(w)) {
+		return 0;
+	} else if (depth <= 0) {
+		return -1;
+	}
+	auto result = -1;
+	for (const auto child : w->children()) {
+		const auto widget = qobject_cast<QWidget*>(child);
+		if (!widget || !widget->isVisibleTo(w) || widget->height() <= 0) {
+			continue;
+		}
+		const auto geometry = widget->geometry();
+		const auto touches = top
+			? (geometry.top() <= 0)
+			: (geometry.bottom() >= w->height() - 1);
+		if (!touches || geometry.width() * 2 < w->width()) {
+			continue;
+		}
+		const auto inner = GroupedEdgePoke(widget, top, depth - 1);
+		if (inner >= 0) {
+			const auto own = top
+				? -geometry.top()
+				: (geometry.bottom() + 1 - w->height());
+			result = std::max(result, inner + std::max(own, 0));
+		}
+	}
+	return result;
+}
+
 [[nodiscard]] int GroupedNeighbourOverlap(QWidget *self, bool above) {
 	auto current = self;
+	auto poke = 0;
 	for (auto level = 0; level != 6; ++level) {
 		const auto parent = current->parentWidget();
 		if (!parent || current->isWindow()) {
@@ -130,9 +161,8 @@ protected:
 			}
 		}
 		if (found) {
-			return ContainsGroupedEdge(found, !above, 4)
-				? (level ? 0 : overlap)
-				: -1;
+			const auto edge = GroupedEdgePoke(found, !above, 8);
+			return (edge >= 0) ? (overlap + edge + poke) : -1;
 		}
 		const auto atEdge = above
 			? (geometry.top() <= 0)
@@ -140,6 +170,9 @@ protected:
 		if (!atEdge) {
 			return -1;
 		}
+		poke += std::max(above
+			? -geometry.top()
+			: (geometry.bottom() + 1 - parent->height()), 0);
 		current = parent;
 	}
 	return -1;
@@ -362,7 +395,10 @@ FlatButton::FlatButton(
 	} else {
 		_width = _st.width;
 	}
-	resize(_width, _st.height);
+	resize(_width, Md3PillHeight(_st));
+	if (_st.exdRadius > 0 && style::Md3Enabled()) {
+		SetMd3Panel(this, { _st.exdMargins, _st.exdRadius });
+	}
 }
 
 void FlatButton::setText(const QString &text) {
@@ -400,8 +436,7 @@ bool FlatButton::exdPill() const {
 }
 
 QRect FlatButton::exdPillRect() const {
-	return QRect(0, height() - _st.height, width(), _st.height).marginsRemoved(
-		_st.exdMargins);
+	return rect().marginsRemoved(_st.exdMargins);
 }
 
 QImage FlatButton::prepareRippleMask() const {
@@ -425,12 +460,7 @@ void FlatButton::paintEvent(QPaintEvent *e) {
 	if (exdPill()) {
 		const auto pill = exdPillRect();
 		const auto radius = std::min(_st.exdRadius, pill.height() / 2);
-		{
-			auto hq = PainterHighQualityEnabler(p);
-			p.setPen(Qt::NoPen);
-			p.setBrush(isOver() ? _st.overBgColor : _st.bgColor);
-			p.drawRoundedRect(pill, radius, radius);
-		}
+		PaintMd3Pill(p, this, pill, radius, _st.bgColor->c, isOver());
 		paintRipple(p, pill.topLeft());
 
 		p.setFont(isOver() ? _st.overFont : _st.font);
@@ -1170,6 +1200,14 @@ int SettingsButton::fullTextWidth() const {
 	return _text.maxWidth();
 }
 
+int GroupedNeighbourDebug(not_null<QWidget*> self, bool above) {
+	return GroupedNeighbourOverlap(self, above);
+}
+
+bool GroupedItemDebug(not_null<QWidget*> self) {
+	return IsGroupedItem(self);
+}
+
 QPainterPath PaintGroupedRow(
 		QPainter &p,
 		not_null<QWidget*> self,
@@ -1213,10 +1251,28 @@ void MarkMd3StackBar(not_null<QWidget*> bar) {
 	bar->setProperty("md3StackBar", true);
 }
 
-QPainterPath Md3StackPlaque(
+void MarkMd3StackGlass(not_null<QWidget*> host, bool glass) {
+	if (host->property("md3StackGlass").toBool() != glass) {
+		host->setProperty("md3StackGlass", glass);
+		Md3StackRefresh(host);
+	}
+}
+
+QColor Md3PlaqueBg(QColor base) {
+	return GroupedMix(base, st::windowFg->c, 0.055);
+}
+
+QColor Md3PlaqueOutline(QColor base) {
+	return GroupedMix(base, st::windowFg->c, 0.16);
+}
+
+QPainterPath PaintMd3StackPlaque(
+		QPainter &p,
 		not_null<QWidget*> self,
 		QRectF plaque,
-		float64 radius) {
+		float64 radius,
+		QColor base,
+		bool opaque) {
 	MarkMd3StackBar(self);
 	auto host = self->parentWidget();
 	while (host && !host->property("md3StackHost").toBool()) {
@@ -1242,9 +1298,7 @@ QPainterPath Md3StackPlaque(
 				continue;
 			}
 			const auto r = visible(other);
-			if (r.isEmpty()
-				|| r.x() + r.width() <= mine.x()
-				|| r.x() >= mine.x() + mine.width()) {
+			if (r.isEmpty() || std::abs(r.x() - mine.x()) > tolerance) {
 				continue;
 			}
 			if (std::abs(r.y() + r.height() - mine.y()) <= tolerance) {
@@ -1256,18 +1310,100 @@ QPainterPath Md3StackPlaque(
 		}
 	}
 	auto rect = plaque;
-	const auto gap = std::max(style::ConvertScale(1.), 1.);
 	if (prev) {
-		rect.setTop(gap);
+		rect.setTop(0.);
 	}
 	if (next) {
-		rect.setBottom(self->height() - gap);
+		rect.setBottom(self->height());
 	}
-	const auto small = std::min(radius, style::ConvertScale(4.));
-	return GroupedPath(
-		rect,
-		prev ? small : std::min(radius, rect.height() / 2.),
-		next ? small : std::min(radius, rect.height() / 2.));
+	const auto limited = std::min(radius, rect.height() / 2.);
+	const auto top = prev ? 0. : limited;
+	const auto bottom = next ? 0. : limited;
+	const auto path = GroupedPath(rect, top, bottom);
+	const auto line = std::max(style::ConvertScale(1), 1);
+	const auto outline = Md3PlaqueOutline(base);
+	if (opaque || !host || !host->property("md3StackGlass").toBool()) {
+		auto hq = PainterHighQualityEnabler(p);
+		p.fillPath(path, Md3PlaqueBg(base));
+		const auto half = line / 2.;
+		const auto border = rect.adjusted(
+			half,
+			prev ? (-2. * line) : half,
+			-half,
+			next ? (2. * line) : -half);
+		p.strokePath(
+			GroupedPath(
+				border,
+				std::max(top - half, 0.),
+				std::max(bottom - half, 0.)),
+			QPen(outline, line));
+	}
+	if (prev) {
+		p.fillRect(
+			QRectF(rect.left() + line, 0., rect.width() - 2 * line, line),
+			outline);
+	}
+	return path;
+}
+
+void SetMd3Panel(not_null<QWidget*> widget, Md3Panel panel) {
+	widget->setProperty("md3PanelMargins", QVariant::fromValue(panel.margins));
+	widget->setProperty("md3PanelRadius", panel.radius);
+}
+
+std::optional<Md3Panel> LookupMd3Panel(not_null<const QWidget*> widget) {
+	const auto radius = widget->property("md3PanelRadius");
+	return radius.isValid()
+		? Md3Panel{
+			widget->property("md3PanelMargins").value<QMargins>(),
+			radius.toInt(),
+		}
+		: std::optional<Md3Panel>();
+}
+
+bool InMd3Glass(not_null<const QWidget*> widget) {
+	for (auto i = widget->parentWidget(); i; i = i->parentWidget()) {
+		if (i->property("md3StackGlass").toBool()) {
+			return true;
+		}
+	}
+	return false;
+}
+
+int Md3PillHeight(const style::FlatButton &st) {
+	return st.height + ((st.exdRadius > 0 && style::Md3Floating())
+		? (2 * style::ConvertScale(4))
+		: 0);
+}
+
+void PaintMd3Pill(
+		QPainter &p,
+		not_null<const QWidget*> widget,
+		QRect pill,
+		int radius,
+		QColor base,
+		bool over) {
+	auto hq = PainterHighQualityEnabler(p);
+	if (!InMd3Glass(widget)) {
+		const auto line = std::max(style::ConvertScale(1), 1);
+		const auto half = line / 2.;
+		p.setPen(Qt::NoPen);
+		p.setBrush(Md3PlaqueBg(base));
+		p.drawRoundedRect(pill, radius, radius);
+		p.setPen(QPen(Md3PlaqueOutline(base), line));
+		p.setBrush(Qt::NoBrush);
+		p.drawRoundedRect(
+			QRectF(pill).marginsRemoved({ half, half, half, half }),
+			radius - half,
+			radius - half);
+	}
+	if (over) {
+		auto color = st::windowFg->c;
+		color.setAlphaF(0.06);
+		p.setPen(Qt::NoPen);
+		p.setBrush(color);
+		p.drawRoundedRect(pill, radius, radius);
+	}
 }
 
 void Md3StackRefresh(not_null<QWidget*> host) {

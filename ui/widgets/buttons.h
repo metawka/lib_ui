@@ -313,13 +313,38 @@ QPainterPath PaintGroupedRow(
 	float64 over);
 
 void SetupGroupedRowBackground(not_null<RpWidget*> row);
+[[nodiscard]] int GroupedNeighbourDebug(not_null<QWidget*> self, bool above);
+[[nodiscard]] bool GroupedItemDebug(not_null<QWidget*> self);
 
 void MarkMd3StackHost(not_null<QWidget*> host);
 void MarkMd3StackBar(not_null<QWidget*> bar);
-[[nodiscard]] QPainterPath Md3StackPlaque(
+void MarkMd3StackGlass(not_null<QWidget*> host, bool glass);
+[[nodiscard]] QColor Md3PlaqueBg(QColor base);
+[[nodiscard]] QColor Md3PlaqueOutline(QColor base);
+QPainterPath PaintMd3StackPlaque(
+	QPainter &p,
 	not_null<QWidget*> self,
 	QRectF plaque,
-	float64 radius);
+	float64 radius,
+	QColor base,
+	bool opaque = false);
+
+struct Md3Panel {
+	QMargins margins;
+	int radius = 0;
+};
+void SetMd3Panel(not_null<QWidget*> widget, Md3Panel panel);
+[[nodiscard]] std::optional<Md3Panel> LookupMd3Panel(
+	not_null<const QWidget*> widget);
+[[nodiscard]] bool InMd3Glass(not_null<const QWidget*> widget);
+[[nodiscard]] int Md3PillHeight(const style::FlatButton &st);
+void PaintMd3Pill(
+	QPainter &p,
+	not_null<const QWidget*> widget,
+	QRect pill,
+	int radius,
+	QColor base,
+	bool over);
 void Md3StackRefresh(not_null<QWidget*> host);
 void SetupGroupedRowBackground(
 	not_null<RpWidget*> row,

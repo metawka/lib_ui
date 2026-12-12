@@ -88,6 +88,7 @@ public:
 
 	[[nodiscard]] QMargins extend() const;
 	[[nodiscard]] float64 opacity() const;
+	void setExdColor(QColor color);
 
 	void paint(
 		QPainter &p,
@@ -117,6 +118,7 @@ private:
 	int _blurRadius = 0;
 	QPoint _offset;
 	float64 _opacity = 1.;
+	QColor _exdColor = QColor(0, 0, 0);
 	mutable int _cornerRadius = -1;
 	mutable QImage _cache;
 	mutable int _cornerL = 0;

@@ -241,6 +241,14 @@ float64 BoxShadow::opacity() const {
 	return _opacity;
 }
 
+void BoxShadow::setExdColor(QColor color) {
+	color.setAlpha(255);
+	if (_exdColor != color) {
+		_exdColor = color;
+		_cornerRadius = -1;
+	}
+}
+
 QMargins BoxShadow::extend() const {
 	const auto ox = _offset.x();
 	const auto oy = _offset.y();
@@ -320,7 +328,11 @@ void BoxShadow::prepare(int cornerRadius) const {
 		auto row = reinterpret_cast<uint32*>(image.scanLine(y));
 		for (auto x = 0; x < image.width(); ++x) {
 			const auto mask = row[x] & 0xFFU;
-			row[x] = mask << 24;
+			row[x] = qPremultiply(qRgba(
+				_exdColor.red(),
+				_exdColor.green(),
+				_exdColor.blue(),
+				int(mask)));
 		}
 	}
 
