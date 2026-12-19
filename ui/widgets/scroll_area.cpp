@@ -7,8 +7,10 @@
 #include "ui/widgets/scroll_area.h"
 
 #include "ui/widgets/scroll_math.h"
+#include "ui/widgets/smooth_wheel.h"
 #include "ui/painter.h"
 #include "ui/ui_utility.h"
+#include "base/platform/base_platform_info.h"
 #include "base/qt/qt_common_adapters.h"
 #include "base/debug_log.h"
 
@@ -645,25 +647,30 @@ bool ScrollArea::viewportEvent(QEvent *e) {
 	} else if (e->type() == QEvent::Wheel) {
 		const auto ev = static_cast<QWheelEvent*>(e);
 		if (_customWheelProcess && _customWheelProcess(ev)) {
+			_smoothScroll.stop();
 			return true;
 		}
 		const auto angle = ev->angleDelta();
 		if (SmoothScrollEnabled
 			&& ev->phase() == Qt::NoScrollPhase
-			&& ev->pixelDelta().isNull()
+			&& IsSmoothWheelInput(ev, ::Platform::IsWayland())
 			&& angle.y() != 0
 			&& angle.x() == 0
 			&& !(ev->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier))
 			&& scrollTopMax() > 0) {
 			const auto bar = verticalScrollBar();
 			const auto lines = QApplication::wheelScrollLines();
+			const auto distance = (::Platform::IsWayland()
+				&& !ev->pixelDelta().isNull())
+				? -ScrollDelta(ev).y()
+				: -angle.y() * lines * bar->singleStep() / 120.;
 			const auto step = int(base::SafeRound(
-				-angle.y() * lines * bar->singleStep() / 120.
+				distance
 					* SmoothScrollSpeedValue));
 			const auto left = _smoothScroll.animating()
 				? (_smoothTotal - _smoothApplied)
 				: 0;
-			_smoothTotal = left + step;
+			_smoothTotal = SmoothWheelTotal(left, step);
 			_smoothApplied = 0;
 			_smoothScroll.stop();
 			_smoothScroll.start([=] {
@@ -677,6 +684,7 @@ bool ScrollArea::viewportEvent(QEvent *e) {
 			}, 0., 1., 220, anim::easeOutCubic);
 			return true;
 		}
+		_smoothScroll.stop();
 		if (_wheelDirectionLocked || _crossAxisWheelProcess) {
 			const auto phase = ev->phase();
 			const auto delta = ScrollDeltaF(ev);
@@ -731,6 +739,7 @@ void ScrollArea::touchEvent(QTouchEvent *e) {
 
 	switch (e->type()) {
 	case QEvent::TouchBegin: {
+		_smoothScroll.stop();
 		if (_touchPress || e->touchPoints().isEmpty()) return;
 		_touchPress = true;
 		if (_touchScrollState == TouchScrollState::Auto) {
@@ -894,6 +903,11 @@ void ScrollArea::keyPressEvent(QKeyEvent *e) {
 	} else if(e->key() == Qt::Key_Escape || e->key() == Qt::Key_Back) {
 		((QObject*)widget())->event(e);
 	} else {
+		if (e->key() == Qt::Key_Up || e->key() == Qt::Key_Down
+			|| e->key() == Qt::Key_PageUp || e->key() == Qt::Key_PageDown
+			|| e->key() == Qt::Key_Home || e->key() == Qt::Key_End) {
+			_smoothScroll.stop();
+		}
 		QScrollArea::keyPressEvent(e);
 	}
 }
@@ -1013,6 +1027,9 @@ bool ScrollArea::focusNextPrevChild(bool next) {
 }
 
 void ScrollArea::setMovingByScrollBar(bool movingByScrollBar) {
+	if (movingByScrollBar) {
+		_smoothScroll.stop();
+	}
 	_movingByScrollBar = movingByScrollBar;
 }
 

@@ -7,8 +7,10 @@
 #include "ui/widgets/elastic_scroll.h"
 
 #include "ui/widgets/scroll_math.h"
+#include "ui/widgets/smooth_wheel.h"
 #include "ui/painter.h"
 #include "ui/ui_utility.h"
+#include "base/platform/base_platform_info.h"
 #include "base/qt/qt_common_adapters.h"
 #include "styles/style_widgets.h"
 
@@ -385,6 +387,7 @@ ElasticScroll::ElasticScroll(
 
 	_bar->visibleFromDragged(
 	) | rpl::on_next([=](int from) {
+		_smoothWheel.stop();
 		tryScrollTo(from, false);
 	}, _bar->lifetime());
 }
@@ -850,6 +853,7 @@ bool ElasticScroll::handleWheelEvent(
 		WheelSource source) {
 	if (_customWheelProcess
 		&& _customWheelProcess(static_cast<QWheelEvent*>(e.get()))) {
+		_smoothWheel.stop();
 		return true;
 	}
 	const auto touch = (source != WheelSource::Wheel);
@@ -869,10 +873,12 @@ bool ElasticScroll::handleWheelEvent(
 			if (std::abs(cross) > std::abs(own)
 				&& _crossAxisWheelProcess
 				&& _crossAxisWheelProcess(lockDelta.toPoint(), phase)) {
+				_smoothWheel.stop();
 				return true;
 			}
 		} else if (locked
 			&& ((*locked == Qt::Horizontal) == _vertical)) {
+			_smoothWheel.stop();
 			// Accept the event only if the cross-axis process consumed
 			// it: accepting a phased wheel event locks the rest of the
 			// gesture onto this widget (QApplicationPrivate::wheel_widget
@@ -925,13 +931,13 @@ bool ElasticScroll::handleWheelEvent(
 			if (SmoothScroll()
 				&& source == WheelSource::Wheel
 				&& !multiply
-				&& e->pixelDelta().isNull()
+				&& IsSmoothWheelInput(e.get(), ::Platform::IsWayland())
 				&& delta != 0) {
 				const auto left = _smoothWheel.animating()
 					? (_smoothTotal - _smoothApplied)
 					: 0;
-				_smoothTotal = left + int(base::SafeRound(
-					delta * SmoothScrollSpeed()));
+				_smoothTotal = SmoothWheelTotal(left, int(base::SafeRound(
+					delta * SmoothScrollSpeed())));
 				_smoothApplied = 0;
 				_smoothWheel.stop();
 				_smoothWheel.start([=] {
@@ -944,14 +950,17 @@ bool ElasticScroll::handleWheelEvent(
 					}
 				}, 0., 1., 220, anim::easeOutCubic);
 			} else {
+				_smoothWheel.stop();
 				tryScrollTo(_state.visibleFrom + delta);
 			}
 			_movement = Movement::None;
 		} else if (!_overscrollReturnAnimation.animating()) {
+			_smoothWheel.stop();
 			overscrollReturn();
 		}
 		return true;
 	}
+	_smoothWheel.stop();
 	const auto momentum = (phase == Qt::ScrollMomentum)
 		|| (phase == Qt::ScrollEnd);
 	trackWheelVelocity(phase, delta, crl::time(e->timestamp()));
@@ -1211,6 +1220,7 @@ void ElasticScroll::handleTouchEvent(QTouchEvent *e) {
 
 	switch (e->type()) {
 	case QEvent::TouchBegin: {
+		_smoothWheel.stop();
 		if (_touchPress || e->touchPoints().isEmpty()) {
 			return;
 		}
@@ -1628,6 +1638,7 @@ void ElasticScroll::keyPressEvent(QKeyEvent *e) {
 		|| key == Qt::Key_Down
 		|| key == Qt::Key_PageUp
 		|| key == Qt::Key_PageDown) {
+		_smoothWheel.stop();
 		const auto up = (key == Qt::Key_Up) || (key == Qt::Key_PageUp);
 		const auto step = (key == Qt::Key_Up || key == Qt::Key_Down)
 			? style::ConvertScale(20)
@@ -1641,6 +1652,7 @@ void ElasticScroll::keyPressEvent(QKeyEvent *e) {
 		}
 		tryScrollTo(_state.visibleFrom + (up ? -step : step));
 	} else if (key == Qt::Key_Home || key == Qt::Key_End) {
+		_smoothWheel.stop();
 		tryScrollTo((key == Qt::Key_Home) ? 0 : scrollTopMax());
 	} else {
 		// Let keys we don't handle (e.g. typed characters) propagate to
