@@ -7,12 +7,33 @@
 #include "ui/wrap/vertical_layout.h"
 
 #include "ui/ui_utility.h"
+#include "styles/palette.h"
+#include "ui/effects/animation_value.h"
+#include "ui/painter.h"
+#include "ui/qt_object_factory.h"
+#include "ui/widgets/box_content_divider.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
+#include "ui/widgets/labels.h"
 
 #include <QAccessible>
 
+#include <array>
+
 namespace Ui {
+namespace {
+
+[[nodiscard]] bool InMd3Box(QWidget *widget) {
+	for (auto i = widget; i && !i->isWindow(); i = i->parentWidget()) {
+		if (i->property("md3BoxRows").toBool()) {
+			return true;
+		}
+	}
+	return false;
+}
+
+} // namespace
+
 
 QMargins VerticalLayout::getMargins() const {
 	auto result = QMargins();
@@ -36,6 +57,176 @@ QMargins VerticalLayout::getMargins() const {
 		}
 	}
 	return result;
+}
+
+// Columns
+void VerticalLayout::SetColumnRole(
+		not_null<QWidget*> widget,
+		ColumnRole role) {
+	widget->setProperty("exdColumnRole", int(role));
+}
+
+void VerticalLayout::setColumns(int gap, int minWidth) {
+	_columnGap = gap;
+	_columnMinWidth = minWidth;
+	_columnsFor = 0;
+	if (width() > 0) {
+		resizeToWidth(width());
+	}
+}
+
+void VerticalLayout::passColumns(not_null<VerticalLayout*> inner) {
+	if (_columnMinWidth > 0) {
+		inner->setColumns(_columnGap, _columnMinWidth);
+	}
+}
+
+QRect VerticalLayout::columnCell(not_null<const QWidget*> widget) const {
+	const auto margins = getMargins();
+	const auto full = QRect(
+		margins.left(),
+		0,
+		width() - margins.left() - margins.right(),
+		height());
+	if (!columnsShown(width())) {
+		return full;
+	}
+	const auto count = std::min(_rows.size(), _columnOf.size());
+	for (auto i = 0; i != int(count); ++i) {
+		if (_rows[i].widget.data() == widget.get()) {
+			const auto column = _columnOf[i];
+			if (column < 0) {
+				return full;
+			}
+			const auto single = columnWidth(width());
+			return QRect(
+				margins.left() + column * (single + _columnGap),
+				0,
+				single - margins.left() - margins.right(),
+				height());
+		}
+	}
+	return full;
+}
+
+bool VerticalLayout::columnsShown(int outerWidth) const {
+	return (_columnMinWidth > 0) && (outerWidth >= _columnMinWidth);
+}
+
+int VerticalLayout::columnWidth(int outerWidth) const {
+	return (outerWidth - _columnGap) / 2;
+}
+
+int VerticalLayout::rowOuterWidth(const Row &row, int outerWidth) const {
+	const auto role = row.widget->property("exdColumnRole").toInt();
+	return (columnsShown(outerWidth) && role != int(ColumnRole::Full))
+		? columnWidth(outerWidth)
+		: outerWidth;
+}
+
+int VerticalLayout::rowHeight(const Row &row) const {
+	const auto margins = row.widget->getMargins();
+	return row.margin.top()
+		- margins.top()
+		+ row.widget->height()
+		- margins.bottom()
+		+ row.margin.bottom();
+}
+
+void VerticalLayout::assignColumns(int outerWidth) {
+	const auto count = int(_rows.size());
+	if (_columnsFor == outerWidth && int(_columnOf.size()) == count) {
+		return;
+	}
+	const auto role = [&](int index) {
+		return ColumnRole(
+			_rows[index].widget->property("exdColumnRole").toInt());
+	};
+	_columnsFor = outerWidth;
+	_columnOf.assign(count, 0);
+	auto heights = std::array<int, 2>{ 0, 0 };
+	auto from = 0;
+	const auto place = [&](int till) {
+		if (from == till) {
+			return;
+		}
+		auto total = 0;
+		for (auto i = from; i != till; ++i) {
+			total += rowHeight(_rows[i]);
+		}
+		const auto column = (heights[1] < heights[0]) ? 1 : 0;
+		for (auto i = from; i != till; ++i) {
+			_columnOf[i] = column;
+		}
+		heights[column] += total;
+		from = till;
+	};
+	auto filled = false;
+	for (auto i = 0; i != count; ++i) {
+		const auto now = role(i);
+		if (now == ColumnRole::Full) {
+			place(i);
+			_columnOf[i] = -1;
+			from = i + 1;
+			heights = { 0, 0 };
+			filled = false;
+			continue;
+		}
+		if (filled && now == ColumnRole::Title) {
+			place(i);
+			filled = false;
+		} else if (filled && now == ColumnRole::Skip) {
+			auto next = i + 1;
+			while (next != count && role(next) == ColumnRole::Skip) {
+				++next;
+			}
+			if (next != count && role(next) != ColumnRole::About) {
+				place(i);
+				filled = false;
+			}
+		}
+		if (now != ColumnRole::Skip) {
+			filled = true;
+		}
+	}
+	place(count);
+}
+
+int VerticalLayout::layoutColumns(int outerWidth) {
+	assignColumns(outerWidth);
+	const auto margins = getMargins();
+	const auto single = columnWidth(outerWidth);
+	auto tops = std::array<int, 2>{ margins.top(), margins.top() };
+	auto empty = std::array<bool, 2>{ true, true };
+	for (auto i = 0; i != int(_rows.size()); ++i) {
+		const auto &row = _rows[i];
+		const auto column = _columnOf[i];
+		if (column < 0) {
+			const auto top = std::max(tops[0], tops[1]);
+			tops[0] = tops[1] = top
+				+ moveChildGetSkip(row, top, outerWidth, margins);
+			empty = { true, true };
+			continue;
+		}
+		const auto skip = row.widget->property("exdColumnRole").toInt()
+			== int(ColumnRole::Skip);
+		const auto height = moveChildGetSkip(
+			row,
+			tops[column],
+			single,
+			margins);
+		if (column) {
+			row.widget->move(
+				row.widget->x() + single + _columnGap,
+				row.widget->y());
+		}
+		if (skip && empty[column]) {
+			continue;
+		}
+		empty[column] = false;
+		tops[column] += height;
+	}
+	return std::max(tops[0], tops[1]);
 }
 
 void VerticalLayout::setVerticalShift(int index, int shift) {
@@ -78,7 +269,9 @@ int VerticalLayout::resizeGetHeight(int newWidth) {
 	for (auto &row : _rows) {
 		const auto widget = row.widget.data();
 		const auto &margin = row.margin;
-		const auto available = newWidth - margin.left() - margin.right();
+		const auto available = rowOuterWidth(row, newWidth)
+			- margin.left()
+			- margin.right();
 		if (available > 0) {
 			if (row.align == kAlignJustify) {
 				widget->resizeToWidth(available);
@@ -86,7 +279,12 @@ int VerticalLayout::resizeGetHeight(int newWidth) {
 				widget->resizeToNaturalWidth(available);
 			}
 		}
-		result += moveChildGetSkip(row, result, outerWidth, margins);
+		if (!columnsShown(newWidth)) {
+			result += moveChildGetSkip(row, result, outerWidth, margins);
+		}
+	}
+	if (columnsShown(newWidth)) {
+		result = layoutColumns(newWidth);
 	}
 	return result - margins.top();
 }
@@ -143,9 +341,9 @@ RpWidget *VerticalLayout::insertChild(
 	if (const auto weak = AttachParentChild(this, child)) {
 		auto margin = requestedMargin;
 		if (style::Md3Grouped()
-			&& property("md3BoxRows").toBool()
+			&& InMd3Box(this)
 			&& dynamic_cast<Checkbox*>(weak)
-			&& !(align & style::al_right)
+			&& !(align & Qt::AlignRight)
 			&& !weak->property("md3GroupedFill").toBool()) {
 			const auto side = style::ConvertScale(20);
 			const auto skip = style::ConvertScale(9);
@@ -155,6 +353,24 @@ RpWidget *VerticalLayout::insertChild(
 				std::max(side, margin.right()),
 				std::max(skip, margin.bottom()));
 			SetupGroupedRowBackground(weak, margin);
+		} else if (style::Md3Grouped()
+			&& InMd3Box(this)
+			&& weak->property("exdMd3Field").toBool()
+			&& !(align & (Qt::AlignRight | Qt::AlignHCenter))) {
+			const auto side = style::ConvertScale(14);
+			const auto skip = style::ConvertScale(4);
+			const auto limit = style::ConvertScale(8);
+			margin = style::margins(
+				std::max(margin.left() - side, 0),
+				std::max(skip, margin.top()),
+				std::max(margin.right() - side, 0),
+				std::max(skip, margin.bottom()));
+			weak->setProperty("exdMd3Plain", true);
+			SetupGroupedRowBackground(weak, style::margins(
+				0,
+				std::min(margin.top(), limit),
+				0,
+				std::min(margin.bottom(), limit)));
 		}
 		const auto converted = (align == style::al_justify)
 			? kAlignJustify
@@ -210,7 +426,12 @@ void VerticalLayout::subscribeToWidth(
 			return result;
 		}());
 
-		const auto available = widthNoMargins()
+		const auto it = ranges::find_if(_rows, [&](const Row &row) {
+			return (row.widget == child.get());
+		});
+		const auto available = ((it != end(_rows))
+			? rowOuterWidth(*it, widthNoMargins())
+			: widthNoMargins())
 			- margin.left()
 			- margin.right();
 		if (available > 0) {
@@ -237,6 +458,12 @@ void VerticalLayout::childWidthUpdated(RpWidget *child) {
 	if (it == _rows.end()) {
 		return;
 	}
+	if (columnsShown(width())) {
+		if (int(_columnOf.size()) == int(_rows.size())) {
+			(void)layoutColumns(width());
+		}
+		return;
+	}
 	const auto &row = *it;
 	const auto margins = getMargins();
 	const auto top = child->y()
@@ -256,6 +483,11 @@ void VerticalLayout::childHeightUpdated(RpWidget *child) {
 
 	const auto width = this->width();
 	const auto margins = getMargins();
+	if (columnsShown(width)) {
+		const auto full = layoutColumns(width);
+		resize(width, full + margins.bottom());
+		return;
+	}
 	auto top = [&] {
 		if (it == _rows.begin()) {
 			return margins.top();
@@ -285,6 +517,13 @@ void VerticalLayout::removeChild(RpWidget *child) {
 
 	const auto width = this->width();
 	const auto margins = getMargins();
+	if (columnsShown(width)) {
+		it->widget = nullptr;
+		_rows.erase(it);
+		const auto full = layoutColumns(width);
+		resize(width, full + margins.bottom());
+		return;
+	}
 	auto top = [&] {
 		if (it == _rows.begin()) {
 			return margins.top();

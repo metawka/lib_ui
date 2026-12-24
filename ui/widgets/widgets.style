@@ -1582,6 +1582,17 @@ windowTitleButtonClose: IconButton(windowTitleButton) {
 }
 
 windowTitleButtonSize: size(windowTitleButtonWidth, windowTitleHeight);
+exdTitleButtonHeight: 32px;
+exdTitleButtonSkip: 2px;
+exdTitleSideSkip: 4px;
+exdTitleShapeHeight: 26px;
+exdTitleShapeWidth: 40px;
+exdTitleShapeWidthClose: 52px;
+exdTitleShapeRadiusOver: 9px;
+exdTitleMinimize: icon {{ "title_button_minimize", titleButtonFg }};
+exdTitleMaximize: icon {{ "title_button_maximize", titleButtonFg }};
+exdTitleRestore: icon {{ "title_button_restore", titleButtonFg }};
+exdTitleClose: icon {{ "title_button_close", titleButtonFg }};
 defaultWindowTitle: WindowTitle {
 	height: windowTitleHeight;
 	bg: titleBg;

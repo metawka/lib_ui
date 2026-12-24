@@ -92,6 +92,8 @@ struct TitleLayout {
 	std::vector<TitleControl> right;
 };
 
+class ExpressiveTitleButton;
+
 class AbstractTitleButtons {
 public:
 	[[nodiscard]] virtual object_ptr<AbstractButton> create(
@@ -103,6 +105,14 @@ public:
 		bool maximized,
 		const style::WindowTitle &st) = 0;
 	virtual void notifySynteticOver(TitleControl control, bool over) = 0;
+	[[nodiscard]] virtual QMargins sideMargins() const {
+		return {};
+	}
+	virtual void setOuterEdge(TitleControl control, int left, int right) {
+	}
+	[[nodiscard]] virtual rpl::producer<> layoutRequests() const {
+		return rpl::never<>();
+	}
 
 	virtual ~AbstractTitleButtons() = default;
 };
@@ -119,8 +129,13 @@ public:
 		const style::WindowTitle &st) override;
 	void notifySynteticOver(TitleControl control, bool over) override {
 	}
+	QMargins sideMargins() const override;
+	void setOuterEdge(TitleControl control, int left, int right) override;
+	rpl::producer<> layoutRequests() const override;
 
 private:
+	QPointer<ExpressiveTitleButton> _expressive[3];
+	rpl::event_stream<> _layoutRequests;
 	QPointer<IconButton> _minimize;
 	QPointer<IconButton> _maximizeRestore;
 	QPointer<IconButton> _close;

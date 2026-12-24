@@ -56,15 +56,25 @@ InputStyle *InputStyle::_instance = nullptr;
 
 } // namespace
 
+const style::InputField &Md3FieldStyle(const style::InputField &st);
+bool PaintMd3Field(
+	QPainter &p,
+	not_null<QWidget*> field,
+	const style::InputField &st,
+	float64 focusedDegree);
+
 MaskedInputField::MaskedInputField(
 	QWidget *parent,
 	const style::InputField &st,
 	rpl::producer<QString> placeholder,
 	const QString &val)
 : Parent(val, parent)
-, _st(st)
+, _st(Md3FieldStyle(st))
 , _oldtext(val)
 , _placeholderFull(std::move(placeholder)) {
+	if (&_st != &st) {
+		setProperty("exdMd3Field", true);
+	}
 	resize(_st.width, _st.heightMin);
 
 	setFont(_st.style.font);
@@ -149,15 +159,22 @@ void MaskedInputField::paintEvent(QPaintEvent *e) {
 	auto p = QPainter(this);
 
 	auto r = rect().intersected(e->rect());
-	p.fillRect(r, _st.textBg);
-	if (_st.border) {
-		p.fillRect(0, height() - _st.border, width(), _st.border, _st.borderFg->b);
-	}
 	auto errorDegree = _a_error.value(_error ? 1. : 0.);
 	auto focusedDegree = _a_focused.value(_focused ? 1. : 0.);
+	const auto material = PaintMd3Field(
+		p,
+		this,
+		_st,
+		focusedDegree);
+	if (!material) {
+		p.fillRect(r, _st.textBg);
+		if (_st.border) {
+			p.fillRect(0, height() - _st.border, width(), _st.border, _st.borderFg->b);
+		}
+	}
 	auto borderShownDegree = _a_borderShown.value(1.);
 	auto borderOpacity = _a_borderOpacity.value(_borderVisible ? 1. : 0.);
-	if (_st.borderActive && (borderOpacity > 0.)) {
+	if (!material && _st.borderActive && (borderOpacity > 0.)) {
 		auto borderStart = std::clamp(_borderAnimationStart, 0, width());
 		auto borderFrom
 			= int(base::SafeRound(borderStart * (1. - borderShownDegree)));
@@ -307,7 +324,10 @@ void MaskedInputField::setPlaceholder(rpl::producer<QString> placeholder) {
 void MaskedInputField::contextMenuEvent(QContextMenuEvent *e) {
 	if (const auto menu = createStandardContextMenu()) {
 		_contextMenu = base::make_unique_q<PopupMenu>(this, menu);
-		_contextMenu->popup(e->globalPos());
+		_contextMenu->popup(e->globalPos(),
+			(e->reason() == QContextMenuEvent::Keyboard)
+				? Menu::TriggeredSource::Keyboard
+				: Menu::TriggeredSource::Mouse);
 	}
 }
 

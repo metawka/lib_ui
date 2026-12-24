@@ -82,6 +82,19 @@ public:
 	void clear();
 	void detachRows();
 
+	// Columns
+	enum class ColumnRole {
+		None,
+		Skip,
+		About,
+		Title,
+		Full,
+	};
+	static void SetColumnRole(not_null<QWidget*> widget, ColumnRole role);
+	void setColumns(int gap, int minWidth);
+	void passColumns(not_null<VerticalLayout*> inner);
+	[[nodiscard]] QRect columnCell(not_null<const QWidget*> widget) const;
+
 protected:
 	int resizeGetHeight(int newWidth) override;
 	void visibleTopBottomUpdated(
@@ -118,7 +131,18 @@ private:
 		int outerWidth,
 		const style::margins &margins) const;
 
+	[[nodiscard]] bool columnsShown(int outerWidth) const;
+	[[nodiscard]] int columnWidth(int outerWidth) const;
+	[[nodiscard]] int rowOuterWidth(const Row &row, int outerWidth) const;
+	[[nodiscard]] int rowHeight(const Row &row) const;
+	void assignColumns(int outerWidth);
+	[[nodiscard]] int layoutColumns(int outerWidth);
+
 	std::vector<Row> _rows;
+	std::vector<int> _columnOf;
+	int _columnGap = 0;
+	int _columnMinWidth = 0;
+	int _columnsFor = 0;
 	bool _inResize = false;
 
 	rpl::lifetime _rowsLifetime;

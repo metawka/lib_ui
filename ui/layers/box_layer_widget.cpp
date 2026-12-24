@@ -462,7 +462,15 @@ void BoxLayerWidget::setDimensions(
 		const auto parent = parentWidget();
 		if (parent && _layer->centerWithinOuter()) {
 			auto oldGeometry = geometry();
-			resize(newWidth, countRealHeight());
+			if (width() != newWidth && !isHidden()) {
+				setGeometry(
+					(parent->width() - newWidth) / 2,
+					y(),
+					newWidth,
+					countRealHeight());
+			} else {
+				resize(newWidth, countRealHeight());
+			}
 			auto newGeometry = geometry();
 			auto parentHeight = parent->height();
 			const auto bottomMargin = st().margin.bottom();

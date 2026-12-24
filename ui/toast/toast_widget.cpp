@@ -501,7 +501,11 @@ void Widget::updateGeometry() {
 					middle.x(),
 					full.y() - interpolated(
 						0,
-						height + _st->margin.bottom() + add));
+						(height
+							+ _st->margin.bottom()
+							+ add
+							+ parentWidget()->property(
+								"exdBottomInset").toInt())));
 			}
 			Unexpected("Slide side in Toast::Widget::updateGeometry.");
 		}()));

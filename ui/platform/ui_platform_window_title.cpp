@@ -9,6 +9,8 @@
 #include "ui/platform/ui_platform_utility.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/shadow.h"
+#include "ui/effects/animations.h"
+#include "ui/style/style_core.h"
 #include "ui/ui_utility.h"
 #include "ui/widgets/rp_window.h"
 #include "styles/style_widgets.h"
@@ -24,6 +26,161 @@
 
 namespace Ui {
 namespace Platform {
+namespace {
+
+constexpr auto kExpressiveDuration = crl::time(280);
+constexpr auto kExpressiveFade = crl::time(150);
+
+} // namespace
+
+// Expressive
+class ExpressiveTitleButton final : public AbstractButton {
+public:
+	ExpressiveTitleButton(
+		not_null<QWidget*> parent,
+		TitleControl control,
+		bool standard,
+		Fn<void()> relayout)
+	: AbstractButton(parent)
+	, _control(control)
+	, _standard(standard)
+	, _relayout(std::move(relayout)) {
+		resize(wantedWidth(), st::exdTitleButtonHeight);
+	}
+
+	[[nodiscard]] TitleControl control() const {
+		return _control;
+	}
+	void setEdge(int left, int right) {
+		if (_edgeLeft == left && _edgeRight == right) {
+			return;
+		}
+		_edgeLeft = left;
+		_edgeRight = right;
+		resize(wantedWidth(), height());
+		update();
+	}
+
+	void updateState(bool active, bool maximized) {
+		_activeWindow = active;
+		_maximized = maximized;
+		update();
+	}
+
+protected:
+	void onStateChanged(State was, StateChangeSource source) override {
+		const auto over = isOver() || isDown();
+		if (_shown == over) {
+			return;
+		}
+		_shown = over;
+		const auto from = over ? 0. : 1.;
+		const auto till = over ? 1. : 0.;
+		_fade.start([=] { update(); }, from, till, kExpressiveFade);
+		_shape.start([=] {
+			if (_control == TitleControl::Close) {
+				resize(wantedWidth(), height());
+				_relayout();
+			}
+			update();
+		}, from, till, kExpressiveDuration, over
+			? anim::easeOutBack
+			: anim::easeOutCubic);
+	}
+
+	void paintEvent(QPaintEvent *e) override {
+		auto p = QPainter(this);
+		p.setRenderHint(QPainter::Antialiasing);
+		const auto close = (_control == TitleControl::Close);
+		const auto fade = _fade.value(_shown ? 1. : 0.);
+		const auto shape = _shape.value(_shown ? 1. : 0.);
+		const auto area = QRectF(
+			_edgeLeft
+				+ (width() - _edgeLeft - _edgeRight - shapeWidth()) / 2.,
+			(height() - st::exdTitleShapeHeight) / 2.,
+			shapeWidth(),
+			st::exdTitleShapeHeight);
+		if (fade > 0.) {
+			const auto till = st::exdTitleShapeRadiusOver;
+			const auto from = area.height() / 2.;
+			const auto radius = std::clamp(
+				from + (till - from) * shape,
+				1.,
+				from);
+			auto bg = !_standard
+				? (close ? st::titleButtonCloseBgOver->c : QColor(255, 255, 255, 38))
+				: close
+				? (_activeWindow
+					? st::titleButtonCloseBgActiveOver->c
+					: st::titleButtonCloseBgOver->c)
+				: (_activeWindow
+					? st::titleButtonBgActiveOver->c
+					: st::titleButtonBgOver->c);
+			bg.setAlphaF(bg.alphaF() * fade * (isDown() ? 0.8 : 1.));
+			p.setPen(Qt::NoPen);
+			p.setBrush(bg);
+			p.drawRoundedRect(area, radius, radius);
+		}
+		const auto normal = !_standard
+			? QColor(255, 255, 255, 217)
+			: close
+			? (_activeWindow
+				? st::titleButtonCloseFgActive->c
+				: st::titleButtonCloseFg->c)
+			: (_activeWindow
+				? st::titleButtonFgActive->c
+				: st::titleButtonFg->c);
+		const auto over = !_standard
+			? QColor(255, 255, 255)
+			: close
+			? (_activeWindow
+				? st::titleButtonCloseFgActiveOver->c
+				: st::titleButtonCloseFgOver->c)
+			: (_activeWindow
+				? st::titleButtonFgActiveOver->c
+				: st::titleButtonFgOver->c);
+		const auto &icon = close
+			? st::exdTitleClose
+			: (_control == TitleControl::Minimize)
+			? st::exdTitleMinimize
+			: _maximized
+			? st::exdTitleRestore
+			: st::exdTitleMaximize;
+		icon.paintInCenter(
+			p,
+			rect().marginsRemoved({ _edgeLeft, 0, _edgeRight, 0 }),
+			anim::color(normal, over, fade));
+	}
+
+private:
+	[[nodiscard]] float64 shapeWidth() const {
+		const auto width = st::exdTitleShapeWidth;
+		return (_control == TitleControl::Close)
+			? (width
+				+ (st::exdTitleShapeWidthClose - width)
+					* _shape.value(_shown ? 1. : 0.))
+			: width;
+	}
+
+	[[nodiscard]] int wantedWidth() const {
+		return int(base::SafeRound(shapeWidth()))
+			+ st::exdTitleButtonSkip
+			+ _edgeLeft
+			+ _edgeRight;
+	}
+
+	const TitleControl _control;
+	const bool _standard = false;
+	const Fn<void()> _relayout;
+	bool _activeWindow = false;
+	bool _maximized = false;
+	bool _shown = false;
+	int _edgeLeft = 0;
+	int _edgeRight = 0;
+	Ui::Animations::Simple _fade;
+	Ui::Animations::Simple _shape;
+
+};
 
 bool SemiNativeSystemButtonProcessing() {
 	return ::Platform::IsWindows11OrGreater();
@@ -57,6 +214,15 @@ object_ptr<AbstractButton> IconTitleButtons::create(
 		not_null<QWidget*> parent,
 		TitleControl control,
 		const style::WindowTitle &st) {
+	if (style::Md3Enabled()) {
+		auto result = object_ptr<ExpressiveTitleButton>(
+			parent,
+			control,
+			(st.height > 0),
+			[=] { _layoutRequests.fire({}); });
+		_expressive[int(control) - 1] = result.data();
+		return result;
+	}
 	const auto make = [&](
 			QPointer<IconButton> &my,
 			const style::IconButton &st) {
@@ -81,6 +247,23 @@ void IconTitleButtons::updateState(
 		bool active,
 		bool maximized,
 		const style::WindowTitle &st) {
+	auto &names = Ui::Integration::Instance();
+	for (const auto &button : _expressive) {
+		if (button) {
+			button->updateState(active, maximized);
+		}
+	}
+	if (const auto button = _expressive[0].data()) {
+		button->setAccessibleName(names.phraseMinimize());
+	}
+	if (const auto button = _expressive[1].data()) {
+		button->setAccessibleName(maximized
+			? names.phraseRestore()
+			: names.phraseMaximize());
+	}
+	if (const auto button = _expressive[2].data()) {
+		button->setAccessibleName(names.phraseButtonClose());
+	}
 	if (_minimize) {
 		const auto minimize = active
 			? &st.minimizeIconActive
@@ -122,6 +305,28 @@ void IconTitleButtons::updateState(
 		_close->setIconOverride(close, closeOver);
 		_close->setAccessibleName(Ui::Integration::Instance().phraseButtonClose());
 	}
+}
+
+QMargins IconTitleButtons::sideMargins() const {
+	return _expressive[2]
+		? QMargins(st::exdTitleSideSkip, 0, st::exdTitleSideSkip, 0)
+		: QMargins();
+}
+
+void IconTitleButtons::setOuterEdge(
+		TitleControl control,
+		int left,
+		int right) {
+	for (const auto &button : _expressive) {
+		if (button) {
+			const auto outer = (button->control() == control);
+			button->setEdge(outer ? left : 0, outer ? right : 0);
+		}
+	}
+}
+
+rpl::producer<> IconTitleButtons::layoutRequests() const {
+	return _layoutRequests.events();
 }
 
 TitleControls::TitleControls(
@@ -231,6 +436,11 @@ void TitleControls::init(Fn<void(bool maximized)> maximize) {
 	rpl::combine(
 		parent()->widthValue(),
 		_layout->value()
+	) | rpl::on_next([=] {
+		updateControlsPosition();
+	}, _close->lifetime());
+
+	_buttons->layoutRequests(
 	) | rpl::on_next([=] {
 		updateControlsPosition();
 	}, _close->lifetime());
@@ -379,17 +589,25 @@ void TitleControls::updateControlsPosition() {
 	const auto updateBySide = [&](
 			const std::vector<Control> &controls,
 			bool right) {
-		auto position = 0;
+		const auto margins = _buttons->sideMargins();
+		auto position = right ? margins.right() : margins.left();
 		for (const auto &control : controls) {
 			const auto widget = controlWidget(control);
 			if (!widget || ranges::contains(visitedControls, control)) {
 				continue;
 			}
+			if (visitedControls.empty() && position > 0) {
+				_buttons->setOuterEdge(
+					control,
+					right ? 0 : position,
+					right ? position : 0);
+				position = 0;
+			}
 
 			if (right) {
-				widget->moveToRight(position, 0);
+				widget->moveToRight(position, margins.top());
 			} else {
-				widget->moveToLeft(position, 0);
+				widget->moveToLeft(position, margins.top());
 			}
 
 			position += widget->width();
@@ -549,7 +767,8 @@ std::unique_ptr<SeparateTitleControls> SetupSeparateTitleControls(
 			0,
 			top,
 			width,
-			raw->controls.geometry().height());
+			(raw->controls.geometry().y()
+				+ raw->controls.geometry().height()));
 	}, lifetime);
 
 	window->hitTestRequests(

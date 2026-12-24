@@ -168,6 +168,11 @@ void RenderWidget(
 		const QPoint &targetOffset,
 		const QRegion &sourceRegion,
 		QWidget::RenderFlags renderFlags) {
+	const auto was = qApp->property("exdRendering");
+	qApp->setProperty("exdRendering", true);
+	const auto rendering = gsl::finally([&] {
+		qApp->setProperty("exdRendering", was);
+	});
 	const auto visible = source->isVisible();
 	source->render(&painter, targetOffset, sourceRegion, renderFlags);
 	if (!visible) {

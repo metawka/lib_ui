@@ -8,10 +8,13 @@
 
 #include "ui/style/style_core_palette.h"
 #include "ui/style/style_core.h"
+#include "ui/style/style_icon_packs.h"
 #include "ui/painter.h"
 #include "base/basic_types.h"
 
+#include <QtCore/QBuffer>
 #include <QtCore/QMutex>
+#include <QtGui/QImageReader>
 #include <QtGui/QPainter>
 #include <QtSvg/QSvgRenderer>
 
@@ -32,10 +35,177 @@ QMutex IconMasksMutex;
 base::flat_map<std::pair<const IconMask*, uint32>, QPixmap> iconPixmaps;
 base::flat_set<IconData*> iconData;
 
+// Packs
+struct PackEntry {
+	QString key;
+	std::array<const IconMask*, 3> masks;
+};
+base::flat_map<const IconMask*, PackEntry> PackEntries;
+base::flat_map<const IconMask*, std::unique_ptr<IconMask>> PackProxies;
+base::flat_map<QString, const IconMask*> PackByKey;
+IconFiles PackFiles;
+QMutex PackMutex;
+
+[[nodiscard]] QImage WhiteMask(QImage image) {
+	for (auto y = 0; y != image.height(); ++y) {
+		const auto line = reinterpret_cast<QRgb*>(image.scanLine(y));
+		for (auto x = 0; x != image.width(); ++x) {
+			const auto alpha = qAlpha(line[x]);
+			line[x] = qRgba(alpha, alpha, alpha, alpha);
+		}
+	}
+	return image;
+}
+
+[[nodiscard]] QRect InkRect(const QImage &image) {
+	auto left = image.width();
+	auto top = image.height();
+	auto right = -1;
+	auto bottom = -1;
+	for (auto y = 0; y != image.height(); ++y) {
+		const auto line = reinterpret_cast<const QRgb*>(
+			image.constScanLine(y));
+		for (auto x = 0; x != image.width(); ++x) {
+			if (qBlue(line[x]) > 24) {
+				left = std::min(left, x);
+				right = std::max(right, x);
+				top = std::min(top, y);
+				bottom = y;
+			}
+		}
+	}
+	return (right < 0)
+		? QRect()
+		: QRect(left, top, right - left + 1, bottom - top + 1);
+}
+
+[[nodiscard]] QImage RenderIconFile(const QByteArray &file, QSize size) {
+	auto result = QImage(size, QImage::Format_ARGB32_Premultiplied);
+	result.fill(Qt::transparent);
+	auto svg = QSvgRenderer();
+	const auto trimmed = file.left(512).trimmed();
+	if (trimmed.startsWith('<')) {
+		if (!svg.load(file)) {
+			return QImage();
+		}
+		auto p = QPainter(&result);
+		auto hq = PainterHighQualityEnabler(p);
+		const auto box = svg.viewBoxF().size().isEmpty()
+			? QSizeF(svg.defaultSize())
+			: svg.viewBoxF().size();
+		const auto fit = box.scaled(QSizeF(size), Qt::KeepAspectRatio);
+		svg.render(&p, QRectF(
+			(size.width() - fit.width()) / 2.,
+			(size.height() - fit.height()) / 2.,
+			fit.width(),
+			fit.height()));
+		p.end();
+		return WhiteMask(std::move(result));
+	}
+	auto image = QImage::fromData(file);
+	if (image.isNull() || !image.hasAlphaChannel()) {
+		return QImage();
+	}
+	image = std::move(image).convertToFormat(
+		QImage::Format_ARGB32_Premultiplied
+	).scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+	auto p = QPainter(&result);
+	p.drawImage(
+		(size.width() - image.width()) / 2,
+		(size.height() - image.height()) / 2,
+		image);
+	p.end();
+	return WhiteMask(std::move(result));
+}
+
+[[nodiscard]] QImage FitIconFile(
+		const QByteArray &file,
+		const QImage &base,
+		bool flipX,
+		bool flipY) {
+	constexpr auto kProbe = 192;
+	const auto target = InkRect(base);
+	if (target.isEmpty()) {
+		return QImage();
+	}
+	auto probe = RenderIconFile(file, QSize(kProbe, kProbe));
+	const auto ink = InkRect(probe);
+	if (ink.isEmpty()) {
+		return QImage();
+	}
+	const auto factor = std::max(target.width(), target.height())
+		/ float64(std::max(ink.width(), ink.height()));
+	const auto side = std::max(int(base::SafeRound(kProbe * factor)), 1);
+	if (side > 8 * std::max(base.width(), base.height())) {
+		return QImage();
+	}
+	auto image = RenderIconFile(file, QSize(side, side));
+	if (flipX || flipY) {
+		image = std::move(image).mirrored(flipX, flipY);
+	}
+	const auto real = InkRect(image);
+	auto result = QImage(base.size(), QImage::Format_ARGB32_Premultiplied);
+	result.fill(Qt::transparent);
+	auto p = QPainter(&result);
+	const auto place = [](int from, int size, int inkFrom, int ink, int all) {
+		const auto wanted = from + (size - ink) / 2;
+		return std::clamp(wanted, 0, std::max(all - ink, 0)) - inkFrom;
+	};
+	p.drawImage(
+		place(
+			target.x(),
+			target.width(),
+			real.x(),
+			real.width(),
+			base.width()),
+		place(
+			target.y(),
+			target.height(),
+			real.y(),
+			real.height(),
+			base.height()),
+		image);
+	p.end();
+	return result;
+}
+
 [[nodiscard]] QImage CreateIconMask(
 		not_null<const IconMask*> mask,
 		int scale,
 		bool ignoreDpr = false) {
+	auto entry = PackEntry();
+	auto file = QByteArray();
+	{
+		QMutexLocker lock(&PackMutex);
+		if (const auto i = PackEntries.find(mask); i != end(PackEntries)) {
+			entry = i->second;
+			if (const auto j = PackFiles.find(entry.key)
+				; j != end(PackFiles)) {
+				file = j->second;
+			}
+		}
+	}
+	if (!entry.key.isEmpty()) {
+		const auto pack = std::clamp(IconPack(), 0, 2);
+		auto base = CreateIconMask(entry.masks[pack], scale, ignoreDpr);
+		if (file.isEmpty()) {
+			return base;
+		}
+		base = std::move(base).convertToFormat(
+			QImage::Format_ARGB32_Premultiplied);
+		const auto dpr = base.devicePixelRatio();
+		base.setDevicePixelRatio(1.);
+		auto fitted = FitIconFile(
+			file,
+			base,
+			entry.key.contains(u"_fh"_q),
+			entry.key.endsWith(u"_fv"_q));
+		if (fitted.isNull()) {
+			fitted = std::move(base);
+		}
+		fitted.setDevicePixelRatio(dpr);
+		return fitted;
+	}
 	const auto ratio = ignoreDpr ? 1 : DevicePixelRatio();
 	const auto realscale = scale * ratio;
 
@@ -162,6 +332,14 @@ base::flat_set<IconData*> iconData;
 
 } // namespace
 
+const IconMask *PackIcon(
+		const IconMask *standard,
+		const IconMask *solar,
+		const IconMask *remix) {
+	const auto pack = IconPack();
+	return (pack == 1) ? solar : (pack == 2) ? remix : standard;
+}
+
 MonoIcon::MonoIcon(const MonoIcon &other, const style::palette &palette)
 : _mask(other._mask)
 , _color(
@@ -177,7 +355,30 @@ MonoIcon::MonoIcon(const IconMask *mask, Color color, QMargins padding)
 , _padding(padding) {
 }
 
+const IconMask *NamedPackIcon(
+		const char *key,
+		const IconMask *standard,
+		const IconMask *solar,
+		const IconMask *remix) {
+	QMutexLocker lock(&PackMutex);
+	if (const auto i = PackProxies.find(standard); i != end(PackProxies)) {
+		return i->second.get();
+	}
+	auto proxy = std::make_unique<IconMask>(*standard);
+	const auto result = proxy.get();
+	const auto name = QString::fromLatin1(key);
+	PackProxies.emplace(standard, std::move(proxy));
+	PackEntries.emplace(result, PackEntry{
+		.key = name,
+		.masks = { standard, solar, remix },
+	});
+	PackByKey.emplace(name, result);
+	return result;
+}
+
 void MonoIcon::reset() const {
+	_maskImage = QImage();
+	_colorizedImage = QImage();
 	_pixmap = QPixmap();
 	_size = QSize();
 }
@@ -536,4 +737,128 @@ void DestroyIcons() {
 }
 
 } // namespace internal
+
+// Active
+void ApplyIconPack(int base, IconFiles files) {
+	{
+		QMutexLocker lock(&internal::PackMutex);
+		internal::PackFiles = std::move(files);
+	}
+	SetIconPack(base);
+	{
+		QMutexLocker lock(&internal::IconMasksMutex);
+		internal::IconMasks.clear();
+	}
+	internal::ResetIcons();
+}
+
+std::vector<QString> IconPackKeys() {
+	QMutexLocker lock(&internal::PackMutex);
+	auto result = std::vector<QString>();
+	result.reserve(internal::PackByKey.size());
+	for (const auto &[key, mask] : internal::PackByKey) {
+		result.push_back(key);
+	}
+	return result;
+}
+
+bool ValidIconFile(const QByteArray &file) {
+	constexpr auto kProbe = 64;
+	constexpr auto kMaxSide = 4096;
+	const auto trimmed = file.left(512).trimmed();
+	if (trimmed.startsWith('<')) {
+		for (const auto &bad : {
+				"<image",
+				"<!ENTITY",
+				"<!DOCTYPE",
+				"<script",
+				"<foreignObject",
+				"file:",
+				"xlink:href=\"http" }) {
+			if (file.contains(bad)) {
+				return false;
+			}
+		}
+	} else {
+		auto bytes = file;
+		auto buffer = QBuffer(&bytes);
+		const auto size = QImageReader(&buffer).size();
+		if (size.isEmpty()
+			|| size.width() > kMaxSide
+			|| size.height() > kMaxSide) {
+			return false;
+		}
+	}
+	const auto image = internal::RenderIconFile(
+		file,
+		QSize(kProbe, kProbe));
+	const auto ink = image.isNull()
+		? QRect()
+		: internal::InkRect(image);
+	return !ink.isEmpty();
+}
+
+// Preview
+QImage IconPackSample(
+		const QString &key,
+		int base,
+		const QByteArray &file,
+		int side,
+		QColor color) {
+	const auto ratio = DevicePixelRatio();
+	const auto real = side * ratio;
+	auto mask = QImage();
+	if (!file.isEmpty()) {
+		mask = internal::RenderIconFile(file, QSize(real, real));
+		if (!mask.isNull()
+			&& (key.contains(u"_fh"_q) || key.endsWith(u"_fv"_q))) {
+			mask = std::move(mask).mirrored(
+				key.contains(u"_fh"_q),
+				key.endsWith(u"_fv"_q));
+		}
+	}
+	if (mask.isNull()) {
+		auto entry = internal::PackEntry();
+		{
+			QMutexLocker lock(&internal::PackMutex);
+			const auto i = internal::PackByKey.find(key);
+			if (i == end(internal::PackByKey)) {
+				return QImage();
+			}
+			entry = internal::PackEntries[i->second];
+		}
+		const auto source = internal::CreateIconMask(
+			entry.masks[std::clamp(base, 0, 2)],
+			300,
+			true
+		).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+		mask = QImage(
+			QSize(real, real),
+			QImage::Format_ARGB32_Premultiplied);
+		mask.fill(Qt::transparent);
+		const auto ink = internal::InkRect(source);
+		if (!ink.isEmpty()) {
+			auto p = QPainter(&mask);
+			auto hq = PainterHighQualityEnabler(p);
+			const auto inner = real * 5 / 6.;
+			const auto fit = QSizeF(ink.size()).scaled(
+				QSizeF(inner, inner),
+				Qt::KeepAspectRatio);
+			p.drawImage(
+				QRectF(
+					(real - fit.width()) / 2.,
+					(real - fit.height()) / 2.,
+					fit.width(),
+					fit.height()),
+				source,
+				QRectF(ink));
+		}
+	}
+	mask.setDevicePixelRatio(ratio);
+	auto result = QImage(mask.size(), QImage::Format_ARGB32_Premultiplied);
+	result.setDevicePixelRatio(ratio);
+	colorizeImage(mask, color, &result);
+	return result;
+}
+
 } // namespace style

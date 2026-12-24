@@ -28,7 +28,7 @@ namespace {
 	return st::boxRadius > 8;
 }
 
-void ExdPaintBoxShadow(QPainter &p, QRect box) {
+void ExdRenderBoxShadow(QPainter &p, QRect box) {
 	const auto steps = std::max(1, st::boxRoundShadow.extend.top());
 	const auto radius = double(st::boxRadius);
 	auto hq = PainterHighQualityEnabler(p);
@@ -42,6 +42,36 @@ void ExdPaintBoxShadow(QPainter &p, QRect box) {
 		const auto spread = QRectF(box).adjusted(-i, -i + i / 3., i, i + i / 3.);
 		p.drawRoundedRect(spread, radius + i, radius + i);
 	}
+}
+
+void ExdPaintBoxShadow(QPainter &p, QRect box) {
+	struct Cache {
+		QPixmap pixmap;
+		QSize size;
+		QColor color;
+		int ratio = 0;
+	};
+	static auto cache = Cache();
+	const auto ratio = style::DevicePixelRatio();
+	const auto color = st::windowShadowFg->c;
+	const auto side = std::max(1, st::boxRoundShadow.extend.top()) * 2;
+	if (cache.pixmap.isNull()
+		|| cache.size != box.size()
+		|| cache.color != color
+		|| cache.ratio != ratio) {
+		cache = {
+			.pixmap = QPixmap(
+				(box.size() + QSize(2 * side, 2 * side)) * ratio),
+			.size = box.size(),
+			.color = color,
+			.ratio = ratio,
+		};
+		cache.pixmap.setDevicePixelRatio(ratio);
+		cache.pixmap.fill(Qt::transparent);
+		auto q = QPainter(&cache.pixmap);
+		ExdRenderBoxShadow(q, QRect(QPoint(side, side), box.size()));
+	}
+	p.drawPixmap(box.topLeft() - QPoint(side, side), cache.pixmap);
 }
 
 [[nodiscard]] QPixmap ExdGrabBox(not_null<RpWidget*> target) {

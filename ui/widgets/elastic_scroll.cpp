@@ -1583,6 +1583,7 @@ void ElasticScroll::setBarBottomInset(int inset) {
 		return;
 	}
 	_barBottomInset = inset;
+	setProperty("exdBottomInset", inset);
 	auto event = QResizeEvent(size(), size());
 	resizeEvent(&event);
 }

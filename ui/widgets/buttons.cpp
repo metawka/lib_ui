@@ -16,6 +16,7 @@
 #include "ui/rect.h"
 #include "ui/qt_object_factory.h"
 #include "ui/round_rect.h"
+#include "ui/wrap/vertical_layout.h"
 #include "styles/palette.h"
 
 #include <QtGui/QtEvents>
@@ -1479,6 +1480,7 @@ void SetupGroupedRowBackground(
 		return;
 	}
 	FillGroupedWidth(row);
+	const auto layout = dynamic_cast<VerticalLayout*>(parent);
 	const auto back = CreateChild<RpWidget>(parent);
 	back->setProperty("md3GroupedRow", true);
 	back->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -1489,10 +1491,17 @@ void SetupGroupedRowBackground(
 	) | rpl::on_next([=](QRect geometry, int width) {
 		const auto outer = rpParent->getMargins();
 		const auto own = row->getMargins();
+		const auto cell = layout
+			? layout->columnCell(row)
+			: QRect(
+				outer.left(),
+				0,
+				width - outer.left() - outer.right(),
+				0);
 		back->setGeometry(
-			outer.left(),
+			cell.x(),
 			geometry.y() + own.top() - extend.top(),
-			width - outer.left() - outer.right(),
+			cell.width(),
 			(geometry.height()
 				- own.top()
 				- own.bottom()
@@ -1519,7 +1528,8 @@ void SettingsButton::paintEvent(QPaintEvent *e) {
 	const auto overProgress = _exdOverAnimation.value(paintOver ? 1. : 0.);
 	const auto inset = style::ConvertScale(10);
 	const auto grouped = style::Md3Grouped()
-		&& (_st.textBg->c.alpha() == 255);
+		&& (_st.textBg->c.alpha() == 255)
+		&& !property("md3Plain").toBool();
 	if (grouped && width() <= inset * 20) {
 		paintRipple(p, 0, 0);
 	} else if (grouped) {

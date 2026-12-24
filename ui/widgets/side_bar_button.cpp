@@ -32,6 +32,12 @@ int LabelLines(const Text::String &text, int width) {
 		? 1 : kMaxLabelLines;
 }
 
+[[nodiscard]] bool ReportsSelection(
+		not_null<const AbstractButton*> button) {
+	return button->isPageTab()
+		|| (button->isListItem() && button->isVisibleTo(button->window()));
+}
+
 } // namespace
 
 SideBarButton::SideBarButton(
@@ -66,7 +72,7 @@ void SideBarButton::setActive(bool active) {
 		return;
 	}
 	_active = active;
-	if (isPageTab()) {
+	if (ReportsSelection(this)) {
 		// Announce selection via a dedicated selection event (the Windows
 		// bridge maps these to UIA_SelectionItem_ElementSelected); a generic
 		// state-change event is ignored for the selected state.
@@ -79,12 +85,13 @@ void SideBarButton::setActive(bool active) {
 }
 
 AccessibilityState SideBarButton::accessibilityState() const {
-	// Merge the base state so plain buttons keep reporting `pressed`. A tab
-	// exposes the active one as selected - persistently, independent of
-	// keyboard focus. A locked (premium) folder stays a focusable, invokable
-	// tab but can never become current, so it isn't selectable.
+	// Merge the base state so plain buttons keep reporting `pressed`. A tab or
+	// shown list item exposes the active one as selected - persistently,
+	// independent of keyboard focus. A locked (premium) folder stays a
+	// focusable, invokable item but can never become current, so it isn't
+	// selectable.
 	auto state = RippleButton::accessibilityState();
-	if (isPageTab()) {
+	if (ReportsSelection(this)) {
 		state.selectable = !_lock.locked;
 		state.selected = _active;
 	}
@@ -379,7 +386,7 @@ void SideBarButton::paintIcon(
 		QRect(position, icon.size()),
 		outerWidth);
 	if (!_iconPainter || !_iconPainter(p, rect, color->c)) {
-		if (_active && _plaque) {
+		if (!st::sideBarActivePill.isEmpty()) {
 			icon.paint(p, position, outerWidth, color->c);
 		} else {
 			icon.paint(p, position, outerWidth);

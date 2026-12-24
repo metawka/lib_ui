@@ -16,6 +16,12 @@
 namespace style {
 namespace internal {
 
+class IconMask;
+[[nodiscard]] const IconMask *PackIcon(
+	const IconMask *standard,
+	const IconMask *solar,
+	const IconMask *remix);
+
 class IconMask {
 public:
 	template <int N>
